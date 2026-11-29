@@ -829,9 +829,9 @@ dependencies = [
 
 [[package]]
 name = "csv-nose"
-version = "1.4.0"
+version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d944b0378bac5a8b54be9c2b9491199b10545272affdda89a142c80bcdb7bb95"
+checksum = "0ca37869395e4e271ee46f24a592c413d97879076d1a653ceec2df544e783c29"
 dependencies = [
  "bytecount",
  "chardetng",
