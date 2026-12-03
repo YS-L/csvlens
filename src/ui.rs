@@ -22,6 +22,7 @@ use ratatui::widgets::Widget;
 use ratatui::widgets::{Block, Borders, StatefulWidget};
 use regex::Regex;
 use tui_input::Input;
+use unicode_segmentation::UnicodeSegmentation;
 
 use std::cmp::{max, min};
 use std::collections::HashMap;
@@ -546,7 +547,7 @@ impl<'a> CsvTable<'a> {
                         }
                     }
                     let spans = CsvTable::get_highlighted_spans(
-                        active,
+                        &active.target,
                         hname,
                         content_style,
                         highlight_style,
@@ -624,7 +625,7 @@ impl<'a> CsvTable<'a> {
     }
 
     fn get_highlighted_spans(
-        active: &FinderActiveState,
+        target: &Regex,
         hname: &'a str,
         style: Style,
         highlight_style: Style,
@@ -632,16 +633,28 @@ impl<'a> CsvTable<'a> {
         let mut spans = Vec::new();
         let mut last = 0;
 
-        for m in active.target.find_iter(hname) {
-            let (s, e) = (m.start(), m.end());
-            if s == e {
-                continue;
+        // Ratatui renders each span separately. Keep a base character and
+        // its combining marks together even when the regex matches only part.
+        let mut grapheme_ends = hname
+            .grapheme_indices(true)
+            .map(|(start, grapheme)| start + grapheme.len())
+            .peekable();
+        for m in target.find_iter(hname).filter(|m| !m.is_empty()) {
+            if m.end() <= last {
+                continue; // A previous match already highlighted this grapheme.
             }
-            if last < s {
-                spans.push(Span::styled(&hname[last..s], style));
+            let mut start = last;
+            while let Some(end) = grapheme_ends.next_if(|&end| end <= m.start()) {
+                start = end;
             }
-            spans.push(Span::styled(&hname[s..e], highlight_style));
-            last = e;
+            let end = grapheme_ends
+                .find(|&end| end >= m.end())
+                .unwrap_or(hname.len());
+            if last < start {
+                spans.push(Span::styled(&hname[last..start], style));
+            }
+            spans.push(Span::styled(&hname[start..end], highlight_style));
+            last = end;
         }
 
         if last < hname.len() {
@@ -1432,6 +1445,38 @@ impl CsvTableState {
 mod tests {
     use super::*;
     use crate::sort::{SortType, SorterStatus};
+
+    #[test]
+    fn test_search_highlights_whole_graphemes() {
+        let normal = Style::default();
+        let found = normal.add_modifier(Modifier::REVERSED);
+        let text = "aə\u{032f}\u{0325}z";
+        // Matching the base, either mark, or several parts of one grapheme
+        // should leave all of its code points in the same styled span.
+        for pattern in ["ə", "\u{0325}", "ə|\u{032f}|\u{0325}"] {
+            let spans =
+                CsvTable::get_highlighted_spans(&Regex::new(pattern).unwrap(), text, normal, found);
+            assert_eq!(
+                spans,
+                [
+                    Span::raw("a"),
+                    Span::styled("ə\u{032f}\u{0325}", found),
+                    Span::raw("z")
+                ]
+            );
+        }
+
+        let regex = Regex::new("\u{032f}e").unwrap();
+        let spans = CsvTable::get_highlighted_spans(&regex, "aə\u{032f}e\u{0301}z", normal, found);
+        assert_eq!(
+            spans,
+            [
+                Span::raw("a"),
+                Span::styled("ə\u{032f}e\u{0301}", found),
+                Span::raw("z")
+            ]
+        );
+    }
 
     #[test]
     fn test_sorter_info_status_line() {
