@@ -1,5 +1,6 @@
 use ratatui::text::{Line, Span};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 pub struct LineWrapper<'a> {
     spans: &'a [Span<'a>],
@@ -36,20 +37,21 @@ impl<'a> LineWrapper<'a> {
             }
             if let Some(span) = span {
                 let content: &str = &span.content;
+                let content_width = display_width(content);
                 let newline_pos = content
                     .find('\n')
-                    .map(|pos| (pos, content[..pos].width() <= remaining_width));
+                    .map(|pos| (pos, display_width(&content[..pos]) <= remaining_width));
                 if let Some((pos, true)) = newline_pos {
                     out_spans.push(Span::styled(content[..pos].to_string(), span.style));
                     self.pending = Some(Span::styled(content[pos + 1..].to_string(), span.style));
                     // Technically this might not be zero, but this is to force the loop to break -
                     // we must wrap now.
                     remaining_width = 0;
-                } else if content.width() <= remaining_width {
-                    remaining_width = remaining_width.saturating_sub(content.width());
+                } else if content_width <= remaining_width {
+                    remaining_width = remaining_width.saturating_sub(content_width);
                     out_spans.push(span);
                 } else {
-                    // A character wider than max_width can never fit. Take it anyway at the start
+                    // A grapheme wider than max_width can never fit. Take it anyway at the start
                     // of a line, otherwise wrapping would never make progress.
                     let force_one = remaining_width == self.max_width && self.max_width > 0;
                     let (front, rest) = split_at_width(content, remaining_width, force_one);
@@ -99,15 +101,27 @@ impl<'a> LineWrapper<'a> {
     }
 }
 
+fn grapheme_width(g: &str) -> usize {
+    if g.contains(char::is_control) {
+        0
+    } else {
+        g.width()
+    }
+}
+
+fn display_width(s: &str) -> usize {
+    s.graphemes(true).map(grapheme_width).sum()
+}
+
 /// Split `s` so that the front part fits in `max_width` terminal columns.
-/// With `force_one`, the front part contains at least one character.
+/// With `force_one`, the front part contains at least one grapheme.
 fn split_at_width(s: &str, max_width: usize, force_one: bool) -> (&str, &str) {
     let mut width = 0;
-    for (i, c) in s.char_indices() {
-        width += c.width().unwrap_or(0);
+    for (i, g) in s.grapheme_indices(true) {
+        width += grapheme_width(g);
         if width > max_width {
             if i == 0 && force_one {
-                return s.split_at(c.len_utf8());
+                return s.split_at(g.len());
             }
             return s.split_at(i);
         }
@@ -383,6 +397,73 @@ mod tests {
         let mut wrapper = LineWrapper::new(&spans, 1, false);
         assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("日")])));
         assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("本")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_emoji_with_variation_selector() {
+        // "❤️" is U+2764 U+FE0F: one grapheme of width 2. It must move to the next line as a
+        // whole rather than overflow the line.
+        let s = Span::raw("ab❤️");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 3, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("ab")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("❤️")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_emoji_zwj_sequence_not_split() {
+        // The family emoji is one grapheme of width 2 joined by ZWJs. It must not be split.
+        let s = Span::raw("a👨‍👩‍👧b");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 3, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("a👨‍👩‍👧")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("b")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_grapheme_wider_than_max_width_not_split() {
+        // A cluster that can never fit is emitted whole, not split into its code points
+        let s = Span::raw("👨‍👩‍👧a");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 1, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("👨‍👩‍👧")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("a")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_control_char_takes_no_width() {
+        // ratatui does not draw control characters, so a tab takes no columns
+        let s = Span::raw("ab\tcd");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 4, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![s.clone()])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_control_char_takes_no_width_across_spans() {
+        // "ab\tc" uses 3 columns, so "d" still fits on the same line
+        let spans = vec![Span::raw("ab\tc"), Span::raw("d")];
+        let mut wrapper = LineWrapper::new(&spans, 4, false);
+        assert_eq!(
+            wrapper.next(),
+            Some(Line::from(vec![Span::raw("ab\tc"), Span::raw("d")]))
+        );
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_newline_after_control_chars() {
+        // "a\t\t" uses 1 column, so the newline must still break the line
+        let s = Span::raw("a\t\t\nb");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 2, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("a\t\t")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("b")])));
         assert_eq!(wrapper.next(), None);
     }
 }
