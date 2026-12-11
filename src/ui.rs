@@ -107,7 +107,7 @@ impl<'a> CsvTable<'a> {
                 column_widths.push(*w);
                 continue;
             } else {
-                column_widths.push(column_name.len() as u16);
+                column_widths.push(wrap::display_width(&column_name) as u16);
             }
         }
 
@@ -123,7 +123,7 @@ impl<'a> CsvTable<'a> {
                 }
                 let v = column_widths.get_mut(i).unwrap();
                 value.split('\n').for_each(|x| {
-                    let value_len = x.len() as u16;
+                    let value_len = wrap::display_width(x) as u16;
                     if *v < value_len {
                         *v = value_len;
                     }

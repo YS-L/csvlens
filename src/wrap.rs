@@ -109,7 +109,7 @@ fn grapheme_width(g: &str) -> usize {
     }
 }
 
-fn display_width(s: &str) -> usize {
+pub fn display_width(s: &str) -> usize {
     s.graphemes(true).map(grapheme_width).sum()
 }
 
