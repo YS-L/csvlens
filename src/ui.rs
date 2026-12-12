@@ -759,7 +759,7 @@ impl<'a> CsvTable<'a> {
             state.cursor_xy = Some((
                 area.x
                     .saturating_add(prefix.len() as u16)
-                    .saturating_add(input.cursor() as u16),
+                    .saturating_add(input.visual_cursor() as u16),
                 area.bottom().saturating_sub(1),
             ));
         } else {

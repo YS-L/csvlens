@@ -2697,6 +2697,23 @@ mod tests {
     }
 
     #[test]
+    fn test_input_cursor_wide_chars() {
+        let mut app = AppBuilder::new("tests/data/cjk.csv").build().unwrap();
+        till_app_ready(&app);
+
+        let backend = TestBackend::new(30, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+        step_and_draw(
+            &mut app,
+            &mut terminal,
+            Control::BufferContent("日本語".into()),
+        );
+        assert_eq!(app.csv_table_state.cursor_xy, Some((6, 9)));
+    }
+
+    #[test]
     fn test_one_wide_column_but_terminal_is_wider() {
         let mut app = AppBuilder::new("tests/data/one_wide_column.txt")
             .build()
