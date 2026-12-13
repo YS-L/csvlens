@@ -3338,4 +3338,50 @@ mod tests {
         let lines = to_lines(&actual_buffer);
         assert_eq!(lines, expected);
     }
+
+    fn avg_frame_time(filename: &str, wrap_mode: Option<WrapMode>) -> Duration {
+        const NUM_FRAMES: u32 = 20;
+
+        let mut app = AppBuilder::new(filename)
+            .wrap_mode(wrap_mode)
+            .build()
+            .unwrap();
+        till_app_ready(&app);
+
+        let backend = TestBackend::new(200, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+
+        let start = Instant::now();
+        for i in 0..NUM_FRAMES {
+            // Scroll down and back up so that every frame has rows to render
+            let control = if i < NUM_FRAMES / 2 {
+                Control::ScrollDown
+            } else {
+                Control::ScrollUp
+            };
+            step_and_draw(&mut app, &mut terminal, control);
+        }
+        start.elapsed() / NUM_FRAMES
+    }
+
+    #[test]
+    fn test_render_perf_long_cells() {
+        if std::env::var_os("CI").is_some() {
+            eprintln!("skipping test_render_perf_long_cells on CI");
+            return;
+        }
+
+        // Limit assumes debug build
+        const MAX_AVG_FRAME_TIME: Duration = Duration::from_millis(50);
+
+        for wrap_mode in [None, Some(WrapMode::Chars), Some(WrapMode::Words)] {
+            let frame_time = avg_frame_time("tests/data/long_cells.csv", wrap_mode);
+            eprintln!("wrap_mode = {wrap_mode:?}: average frame time {frame_time:?}");
+            assert!(
+                frame_time < MAX_AVG_FRAME_TIME,
+                "wrap_mode = {wrap_mode:?}: average frame time {frame_time:?} exceeds {MAX_AVG_FRAME_TIME:?}"
+            );
+        }
+    }
 }
