@@ -37,24 +37,21 @@ impl<'a> LineWrapper<'a> {
             }
             if let Some(span) = span {
                 let content: &str = &span.content;
-                let content_width = display_width(content);
                 let newline_pos = content
                     .find('\n')
-                    .map(|pos| (pos, display_width(&content[..pos]) <= remaining_width));
+                    .map(|pos| (pos, display_width(&content[..pos], None) <= remaining_width));
                 if let Some((pos, true)) = newline_pos {
                     out_spans.push(Span::styled(content[..pos].to_string(), span.style));
                     self.pending = Some(Span::styled(content[pos + 1..].to_string(), span.style));
                     // Technically this might not be zero, but this is to force the loop to break -
                     // we must wrap now.
                     remaining_width = 0;
-                } else if content_width <= remaining_width {
-                    remaining_width = remaining_width.saturating_sub(content_width);
-                    out_spans.push(span);
                 } else {
                     // A grapheme wider than max_width can never fit. Take it anyway at the start
                     // of a line, otherwise wrapping would never make progress.
                     let force_one = remaining_width == self.max_width && self.max_width > 0;
-                    let (front, rest) = split_at_width(content, remaining_width, force_one);
+                    let ((front, rest), front_width) =
+                        split_at_width(content, remaining_width, force_one);
                     let mut current = front.to_string();
                     let mut pending = rest;
 
@@ -69,7 +66,7 @@ impl<'a> LineWrapper<'a> {
                     if !pending.is_empty() {
                         self.pending = Some(Span::styled(pending.to_string(), span.style));
                     }
-                    remaining_width = 0;
+                    remaining_width = remaining_width.saturating_sub(front_width);
                 }
             } else {
                 break;
@@ -109,24 +106,33 @@ fn grapheme_width(g: &str) -> usize {
     }
 }
 
-pub fn display_width(s: &str) -> usize {
-    s.graphemes(true).map(grapheme_width).sum()
+pub fn display_width(s: &str, limit: Option<usize>) -> usize {
+    let mut total_width = 0;
+    for g in s.graphemes(true) {
+        total_width += grapheme_width(g);
+        if let Some(lim) = limit
+            && total_width >= lim
+        {
+            break;
+        }
+    }
+    total_width
 }
 
 /// Split `s` so that the front part fits in `max_width` terminal columns.
 /// With `force_one`, the front part contains at least one grapheme.
-fn split_at_width(s: &str, max_width: usize, force_one: bool) -> (&str, &str) {
+fn split_at_width(s: &str, max_width: usize, force_one: bool) -> ((&str, &str), usize) {
     let mut width = 0;
     for (i, g) in s.grapheme_indices(true) {
         width += grapheme_width(g);
         if width > max_width {
             if i == 0 && force_one {
-                return s.split_at(g.len());
+                return (s.split_at(g.len()), 1);
             }
-            return s.split_at(i);
+            return (s.split_at(i), width);
         }
     }
-    (s, "")
+    ((s, ""), width)
 }
 
 #[cfg(test)]

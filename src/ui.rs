@@ -107,7 +107,8 @@ impl<'a> CsvTable<'a> {
                 column_widths.push(*w);
                 continue;
             } else {
-                column_widths.push(wrap::display_width(&column_name) as u16);
+                column_widths
+                    .push(wrap::display_width(&column_name, Some(area_width as usize)) as u16);
             }
         }
 
@@ -123,7 +124,7 @@ impl<'a> CsvTable<'a> {
                 }
                 let v = column_widths.get_mut(i).unwrap();
                 value.split('\n').for_each(|x| {
-                    let value_len = wrap::display_width(x) as u16;
+                    let value_len = wrap::display_width(x, Some(area_width as usize)) as u16;
                     if *v < value_len {
                         *v = value_len;
                     }
@@ -224,6 +225,9 @@ impl<'a> CsvTable<'a> {
                                 line_wrapper.next();
                                 num_lines += 1;
                                 if line_wrapper.finished() {
+                                    break;
+                                }
+                                if total_height + num_lines >= area_height {
                                     break;
                                 }
                             }
