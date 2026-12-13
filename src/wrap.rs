@@ -37,10 +37,9 @@ impl<'a> LineWrapper<'a> {
             }
             if let Some(span) = span {
                 let content: &str = &span.content;
-                let newline_pos = content
-                    .find('\n')
-                    .map(|pos| (pos, display_width(&content[..pos], None) <= remaining_width));
-                if let Some((pos, true)) = newline_pos {
+                if let Some(pos) = content.find('\n')
+                    && display_width(&content[..pos], Some(self.max_width + 1)) <= remaining_width
+                {
                     out_spans.push(Span::styled(content[..pos].to_string(), span.style));
                     self.pending = Some(Span::styled(content[pos + 1..].to_string(), span.style));
                     // Technically this might not be zero, but this is to force the loop to break -
