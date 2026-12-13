@@ -167,6 +167,14 @@ cargo install --path $(pwd)
 
 Requires Rust 1.88.0 or newer.
 
+On Android with Termux and no graphical environment, install just the CLI:
+
+```sh
+cargo install csvlens --no-default-features --features cli
+```
+
+This keeps the CSV viewer but disables copying to the system clipboard.
+
 ## Library Usage
 
 This crate allows you to use csvlens as a library.
