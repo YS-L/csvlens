@@ -54,7 +54,9 @@ impl<'a> LineWrapper<'a> {
                     let mut current = front.to_string();
                     let mut pending = rest;
 
-                    if self.word_wrap
+                    // Only need to handle word wrap if the span doesn't fit (was split above)
+                    if !rest.is_empty()
+                        && self.word_wrap
                         && let Some(wrapped) = LineWrapper::wrap_by_whitespace(front)
                     {
                         pending = &content[wrapped.len()..];
@@ -327,6 +329,21 @@ mod tests {
         assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw(" éé")])));
         assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("é")])));
         assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_word_wrap_3() {
+        for max_width in [11, 12] {
+            let s = Span::raw("hello world");
+            let spans = vec![s.clone()];
+            let mut wrapper = LineWrapper::new(&spans, max_width, true);
+            assert_eq!(
+                wrapper.next(),
+                Some(Line::from(vec![Span::raw("hello world")])),
+                "max_width = {max_width}"
+            );
+            assert_eq!(wrapper.next(), None, "max_width = {max_width}");
+        }
     }
 
     #[test]
