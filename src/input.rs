@@ -257,18 +257,17 @@ impl InputHandler {
                 }
             }
             KeyCode::Enter => {
-                let control;
-                if input.value().is_empty() {
-                    control = Control::BufferReset;
+                let control = if input.value().is_empty() {
+                    Control::BufferReset
                 } else if self.mode == InputMode::Find {
-                    control = Control::Find(input.value().to_string());
+                    Control::Find(input.value().to_string())
                 } else if self.mode == InputMode::Filter {
-                    control = Control::Filter(input.value().to_string());
+                    Control::Filter(input.value().to_string())
                 } else if self.mode == InputMode::FilterColumns {
-                    control = Control::FilterColumns(input.value().to_string());
+                    Control::FilterColumns(input.value().to_string())
                 } else {
-                    control = Control::BufferReset;
-                }
+                    Control::BufferReset
+                };
                 if self.mode == InputMode::Filter {
                     // Share buffer history between Find and Filter, see also KeyCode::Up
                     self.buffer_history_container

@@ -1,4 +1,6 @@
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 pub struct LineWrapper<'a> {
     spans: &'a [Span<'a>],
@@ -34,40 +36,38 @@ impl<'a> LineWrapper<'a> {
                 self.index += 1;
             }
             if let Some(span) = span {
-                let chars_count = span.content.chars().count();
-                let newline_pos = span.content.chars().position(|c| c == '\n');
-                if let Some((pos, true)) = newline_pos.map(|x| (x, x <= remaining_width)) {
-                    out_spans.push(Span::styled(
-                        span.content.chars().take(pos).collect::<String>(),
-                        span.style,
-                    ));
-                    self.pending = Some(Span::styled(
-                        span.content.chars().skip(pos + 1).collect::<String>(),
-                        span.style,
-                    ));
+                let content: &str = &span.content;
+                if let Some(pos) = content.find('\n')
+                    && display_width(&content[..pos], Some(self.max_width + 1)) <= remaining_width
+                {
+                    out_spans.push(Span::styled(content[..pos].to_string(), span.style));
+                    self.pending = Some(Span::styled(content[pos + 1..].to_string(), span.style));
                     // Technically this might not be zero, but this is to force the loop to break -
                     // we must wrap now.
                     remaining_width = 0;
-                } else if chars_count <= remaining_width {
-                    remaining_width = remaining_width.saturating_sub(chars_count);
-                    out_spans.push(span);
                 } else {
-                    let mut current: String = span.content.chars().take(remaining_width).collect();
-                    let pending: String;
+                    // A grapheme wider than max_width can never fit. Take it anyway at the start
+                    // of a line, otherwise wrapping would never make progress.
+                    let force_one = remaining_width == self.max_width && self.max_width > 0;
+                    let ((front, rest), front_width) =
+                        split_at_width(content, remaining_width, force_one);
+                    let mut current = front.to_string();
+                    let mut pending = rest;
 
-                    if self.word_wrap {
-                        if let Some(wrapped) = LineWrapper::wrap_by_whitespace(current.as_str()) {
-                            current = wrapped;
-                            pending = span.content.chars().skip(current.chars().count()).collect();
-                        } else {
-                            pending = span.content.chars().skip(remaining_width).collect();
-                        }
-                    } else {
-                        pending = span.content.chars().skip(remaining_width).collect();
+                    // Only need to handle word wrap if the span doesn't fit (was split above)
+                    if !rest.is_empty()
+                        && self.word_wrap
+                        && let Some(wrapped) = LineWrapper::wrap_by_whitespace(front)
+                    {
+                        pending = &content[wrapped.len()..];
+                        current = wrapped;
                     }
                     out_spans.push(Span::styled(current, span.style));
-                    self.pending = Some(Span::styled(pending, span.style));
-                    remaining_width = 0;
+                    // pending is empty only when force_one took the last character
+                    if !pending.is_empty() {
+                        self.pending = Some(Span::styled(pending.to_string(), span.style));
+                    }
+                    remaining_width = remaining_width.saturating_sub(front_width);
                 }
             } else {
                 break;
@@ -97,6 +97,43 @@ impl<'a> LineWrapper<'a> {
             None
         }
     }
+}
+
+fn grapheme_width(g: &str) -> usize {
+    if g.contains(char::is_control) {
+        0
+    } else {
+        g.width()
+    }
+}
+
+pub fn display_width(s: &str, limit: Option<usize>) -> usize {
+    let mut total_width = 0;
+    for g in s.graphemes(true) {
+        total_width += grapheme_width(g);
+        if let Some(lim) = limit
+            && total_width >= lim
+        {
+            break;
+        }
+    }
+    total_width
+}
+
+/// Split `s` so that the front part fits in `max_width` terminal columns.
+/// With `force_one`, the front part contains at least one grapheme.
+fn split_at_width(s: &str, max_width: usize, force_one: bool) -> ((&str, &str), usize) {
+    let mut width = 0;
+    for (i, g) in s.grapheme_indices(true) {
+        width += grapheme_width(g);
+        if width > max_width {
+            if i == 0 && force_one {
+                return (s.split_at(g.len()), 1);
+            }
+            return (s.split_at(i), width);
+        }
+    }
+    ((s, ""), width)
 }
 
 #[cfg(test)]
@@ -295,6 +332,21 @@ mod tests {
     }
 
     #[test]
+    fn test_word_wrap_3() {
+        for max_width in [11, 12] {
+            let s = Span::raw("hello world");
+            let spans = vec![s.clone()];
+            let mut wrapper = LineWrapper::new(&spans, max_width, true);
+            assert_eq!(
+                wrapper.next(),
+                Some(Line::from(vec![Span::raw("hello world")])),
+                "max_width = {max_width}"
+            );
+            assert_eq!(wrapper.next(), None, "max_width = {max_width}");
+        }
+    }
+
+    #[test]
     fn test_multiple_newlines() {
         let s = Span::raw("ééé\n\nééé");
         let spans = vec![s.clone()];
@@ -315,5 +367,125 @@ mod tests {
         assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("")])));
         assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("")])));
         assert_eq!(wrapper.finished(), false);
+    }
+    #[test]
+    fn test_wide_chars() {
+        let s = Span::raw("日本語です");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 4, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("日本")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("語で")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("す")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_wide_char_does_not_fit_in_remaining_width() {
+        let s = Span::raw("ab日本");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 3, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("ab")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("日")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("本")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_wide_chars_with_newline() {
+        let s = Span::raw("日本\n語");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 3, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("日")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("本")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("語")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_wide_chars_word_wrap() {
+        let s = Span::raw("日本 語です");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 6, true);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("日本 ")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("語です")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_wide_char_wider_than_max_width() {
+        // A character that can never fit is still emitted, one per line, so wrapping terminates
+        let s = Span::raw("日本");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 1, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("日")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("本")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_emoji_with_variation_selector() {
+        // "❤️" is U+2764 U+FE0F: one grapheme of width 2. It must move to the next line as a
+        // whole rather than overflow the line.
+        let s = Span::raw("ab❤️");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 3, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("ab")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("❤️")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_emoji_zwj_sequence_not_split() {
+        // The family emoji is one grapheme of width 2 joined by ZWJs. It must not be split.
+        let s = Span::raw("a👨‍👩‍👧b");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 3, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("a👨‍👩‍👧")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("b")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_grapheme_wider_than_max_width_not_split() {
+        // A cluster that can never fit is emitted whole, not split into its code points
+        let s = Span::raw("👨‍👩‍👧a");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 1, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("👨‍👩‍👧")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("a")])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_control_char_takes_no_width() {
+        // ratatui does not draw control characters, so a tab takes no columns
+        let s = Span::raw("ab\tcd");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 4, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![s.clone()])));
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_control_char_takes_no_width_across_spans() {
+        // "ab\tc" uses 3 columns, so "d" still fits on the same line
+        let spans = vec![Span::raw("ab\tc"), Span::raw("d")];
+        let mut wrapper = LineWrapper::new(&spans, 4, false);
+        assert_eq!(
+            wrapper.next(),
+            Some(Line::from(vec![Span::raw("ab\tc"), Span::raw("d")]))
+        );
+        assert_eq!(wrapper.next(), None);
+    }
+
+    #[test]
+    fn test_newline_after_control_chars() {
+        // "a\t\t" uses 1 column, so the newline must still break the line
+        let s = Span::raw("a\t\t\nb");
+        let spans = vec![s.clone()];
+        let mut wrapper = LineWrapper::new(&spans, 2, false);
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("a\t\t")])));
+        assert_eq!(wrapper.next(), Some(Line::from(vec![Span::raw("b")])));
+        assert_eq!(wrapper.next(), None);
     }
 }
