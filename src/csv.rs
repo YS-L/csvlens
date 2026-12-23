@@ -478,10 +478,9 @@ impl StreamingCsvReader {
                     return Some(Err(e.into()));
                 }
 
-                if self.buf_end == 0 {
-                    if !self.config.is_streaming() {
-                        break;
-                    }
+                // At true EOF, fall through with an empty input so that csv_core can emit a last
+                // record that has no line terminator
+                if self.buf_end == 0 && self.config.is_streaming() {
                     // Temporary EOF: no new bytes right now. In streaming mode we just wait and
                     // try again.
                     thread::sleep(self.sleep);
@@ -528,21 +527,9 @@ impl StreamingCsvReader {
                         Err(e) => return Some(Err(e.into())),
                     }
                 }
-                End => {}
+                End => return None,
             }
         }
-
-        // Handle any remaining partial record at true EOF
-        if endlen > 0 {
-            let byte_rec =
-                self.build_byte_record(&self.fields[..outlen], &self.ends[..endlen], record_pos);
-            match StringRecord::from_byte_record(byte_rec) {
-                Ok(srec) => return Some(Ok(srec)),
-                Err(e) => return Some(Err(e.into())),
-            }
-        }
-
-        None
     }
 
     fn reader_position(&self) -> &Position {
@@ -1096,6 +1083,31 @@ mod tests {
         expected.set_line(2);
         expected.set_record(2);
         assert_eq!(*position, expected);
+    }
+
+    #[rstest]
+    #[case("a,b\n1,2\n3,4", &[&["1", "2"][..], &["3", "4"]])]
+    #[case("a,b\n1,2\n3,\"4\"", &[&["1", "2"][..], &["3", "4"]])]
+    #[case("a,b\n1,2\n3,", &[&["1", "2"][..], &["3", ""]])]
+    #[case("a\n1\n2", &[&["1"][..], &["2"]])]
+    #[case("a,b\n1,2\n3,4\n", &[&["1", "2"][..], &["3", "4"]])]
+    fn test_streaming_iterator_at_end_of_input(
+        #[case] content: &str,
+        #[case] expected: &[&[&str]],
+    ) {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut file, content.as_bytes()).unwrap();
+        let stream_active = Arc::new(AtomicBool::new(true));
+        let config = Arc::new(CsvConfig::new(
+            file.path().to_str().unwrap(),
+            Some(stream_active.clone()),
+            CsvBaseConfig::new(b',', false),
+        ));
+        let iter = CsvlensRecordIterator::new(config).unwrap();
+        // The input has been fully received
+        stream_active.store(false, Ordering::Relaxed);
+        let records: Vec<Vec<String>> = iter.map(|r| string_record_to_vec(&r.unwrap())).collect();
+        assert_eq!(records, expected);
     }
 
     fn wait_till_ready(reader: &CsvLensReader, stream_active: &Option<Arc<AtomicBool>>) {
