@@ -32,6 +32,8 @@ pub enum Control {
     Filter(String),
     FilterColumns(String),
     FilterLikeCell,
+    ResetFilter,
+    ResetColumnsFilter,
     FreezeColumns(usize),
     Quit,
     BufferContent(Input),
@@ -214,8 +216,9 @@ impl InputHandler {
         }
         match key_event.code {
             KeyCode::Esc => {
+                let control = Self::reset_control(self.mode);
                 self.reset_buffer();
-                Control::BufferReset
+                control
             }
             KeyCode::Char('g' | 'G') | KeyCode::Enter if self.mode == InputMode::GotoLine => {
                 self.buffer_history_container.set(self.mode, input.value());
@@ -258,7 +261,7 @@ impl InputHandler {
             }
             KeyCode::Enter => {
                 let control = if input.value().is_empty() {
-                    Control::BufferReset
+                    Self::reset_control(self.mode)
                 } else if self.mode == InputMode::Find {
                     Control::Find(input.value().to_string())
                 } else if self.mode == InputMode::Filter {
@@ -345,6 +348,16 @@ impl InputHandler {
         self.mode = InputMode::Default;
     }
 
+    /// Control emitted when a prompt is dismissed without a pattern, so that clearing the rows or
+    /// columns filter only touches that filter instead of both.
+    fn reset_control(mode: InputMode) -> Control {
+        match mode {
+            InputMode::Filter => Control::ResetFilter,
+            InputMode::FilterColumns => Control::ResetColumnsFilter,
+            _ => Control::BufferReset,
+        }
+    }
+
     pub fn mode(&self) -> InputMode {
         self.mode
     }
@@ -359,5 +372,81 @@ impl InputHandler {
 
     fn is_help_mode(&mut self) -> bool {
         self.mode == InputMode::Help
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(handler: &mut InputHandler, code: KeyCode) -> Control {
+        handler.handle_key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn empty_enter_in_rows_filter_prompt_only_resets_rows_filter() {
+        let mut handler = InputHandler::new(None);
+        press(&mut handler, KeyCode::Char('&'));
+        assert!(matches!(
+            press(&mut handler, KeyCode::Enter),
+            Control::ResetFilter
+        ));
+    }
+
+    #[test]
+    fn esc_in_rows_filter_prompt_only_resets_rows_filter() {
+        let mut handler = InputHandler::new(None);
+        press(&mut handler, KeyCode::Char('&'));
+        assert!(matches!(
+            press(&mut handler, KeyCode::Esc),
+            Control::ResetFilter
+        ));
+    }
+
+    #[test]
+    fn empty_enter_in_columns_filter_prompt_only_resets_columns_filter() {
+        let mut handler = InputHandler::new(None);
+        press(&mut handler, KeyCode::Char('*'));
+        assert!(matches!(
+            press(&mut handler, KeyCode::Enter),
+            Control::ResetColumnsFilter
+        ));
+    }
+
+    #[test]
+    fn esc_in_columns_filter_prompt_only_resets_columns_filter() {
+        let mut handler = InputHandler::new(None);
+        press(&mut handler, KeyCode::Char('*'));
+        assert!(matches!(
+            press(&mut handler, KeyCode::Esc),
+            Control::ResetColumnsFilter
+        ));
+    }
+
+    #[test]
+    fn non_empty_prompts_still_emit_their_filter() {
+        let mut rows = InputHandler::new(None);
+        press(&mut rows, KeyCode::Char('&'));
+        press(&mut rows, KeyCode::Char('O'));
+        press(&mut rows, KeyCode::Char('H'));
+        assert!(matches!(press(&mut rows, KeyCode::Enter), Control::Filter(pat) if pat == "OH"));
+
+        let mut columns = InputHandler::new(None);
+        press(&mut columns, KeyCode::Char('*'));
+        press(&mut columns, KeyCode::Char('C'));
+        press(&mut columns, KeyCode::Char('i'));
+        assert!(
+            matches!(press(&mut columns, KeyCode::Enter), Control::FilterColumns(pat) if pat == "Ci")
+        );
+    }
+
+    #[test]
+    fn empty_enter_in_find_prompt_is_unchanged() {
+        let mut handler = InputHandler::new(None);
+        press(&mut handler, KeyCode::Char('/'));
+        assert!(matches!(
+            press(&mut handler, KeyCode::Enter),
+            Control::BufferReset
+        ));
     }
 }

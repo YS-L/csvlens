@@ -505,6 +505,14 @@ impl App {
                 self.reset_filter(true);
                 self.reset_columns_filter();
             }
+            Control::ResetFilter => {
+                self.csv_table_state.reset_buffer();
+                self.reset_filter(true);
+            }
+            Control::ResetColumnsFilter => {
+                self.csv_table_state.reset_buffer();
+                self.reset_columns_filter();
+            }
             Control::ToggleSelectionType => {
                 self.rows_view.selection.toggle_selection_type();
             }
@@ -3304,6 +3312,88 @@ mod tests {
             "51  │  33          25      48      N     94      3       0       W     Texa…    ",
             "────┴───────────────────────────────────────────────────────────────────────────",
             "stdin [Row 93/128, Col 1/10]                                                    ",
+        ];
+        let actual_buffer = terminal.backend().buffer().clone();
+        let lines = to_lines(&actual_buffer);
+        assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn test_reset_rows_filter_keeps_columns_filter() {
+        let mut app = AppBuilder::new("tests/data/cities.csv").build().unwrap();
+        till_app_ready(&app);
+
+        let backend = TestBackend::new(80, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        step_and_draw(
+            &mut app,
+            &mut terminal,
+            Control::Filter("Salt Lake City".into()),
+        );
+        till_app_ready(&app);
+        step_and_draw(
+            &mut app,
+            &mut terminal,
+            Control::FilterColumns("City|State".into()),
+        );
+        till_app_ready(&app);
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+
+        // Clearing the rows filter must leave the columns filter in place.
+        step_and_draw(&mut app, &mut terminal, Control::ResetFilter);
+        till_app_ready(&app);
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+        let expected = vec![
+            "────────────────────────────────────────────────────────────────────────────────",
+            "        City              State                                                 ",
+            "─────┬─────────────────────────────┬────────────────────────────────────────────",
+            "97   │  Salt Lake City    UT       │                                            ",
+            "98   │  Salisbury         MD       │                                            ",
+            "99   │  Salinas           CA       │                                            ",
+            "100  │  Salina            KS       │                                            ",
+            "101  │  Salida            CO       │                                            ",
+            "─────┴─────────────────────────────┴────────────────────────────────────────────",
+            "stdin [Row 97/128, Col 1/2] [Filter \"City|State\": 2/10 cols]                    ",
+        ];
+        let actual_buffer = terminal.backend().buffer().clone();
+        let lines = to_lines(&actual_buffer);
+        assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn test_reset_columns_filter_keeps_rows_filter() {
+        let mut app = AppBuilder::new("tests/data/cities.csv").build().unwrap();
+        till_app_ready(&app);
+
+        let backend = TestBackend::new(80, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        step_and_draw(&mut app, &mut terminal, Control::Filter("OH".into()));
+        till_app_ready(&app);
+        step_and_draw(
+            &mut app,
+            &mut terminal,
+            Control::FilterColumns("City".into()),
+        );
+        till_app_ready(&app);
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+
+        // Clearing the columns filter must leave the rows filter in place.
+        step_and_draw(&mut app, &mut terminal, Control::ResetColumnsFilter);
+        till_app_ready(&app);
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+        let expected = vec![
+            "────────────────────────────────────────────────────────────────────────────────",
+            "       LatD    LatM    LatS    NS    LonD    LonM    LonS    EW    City         ",
+            "────┬───────────────────────────────────────────────────────────────────────────",
+            "1   │  41      5       59      N     80      39      0       W     Youngsto…    ",
+            "50  │  41      39      0       N     83      32      24      W     Toledo       ",
+            "62  │  40      21      36      N     80      37      12      W     Steubenv…    ",
+            "65  │  39      55      11      N     83      48      35      W     Springfi…    ",
+            "92  │  41      27      0       N     82      42      35      W     Sandusky     ",
+            "────┴───────────────────────────────────────────────────────────────────────────",
+            "stdin [Row 1/128, Col 1/10] [Filter \"OH\": 1/6]                                  ",
         ];
         let actual_buffer = terminal.backend().buffer().clone();
         let lines = to_lines(&actual_buffer);
