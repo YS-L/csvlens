@@ -67,10 +67,10 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 
         if a_is_digit && b_is_digit {
             // Both are digits, compare numerically
-            let a_num = parse_number(&mut a_chars);
-            let b_num = parse_number(&mut b_chars);
+            let a_num = take_digit_run(&mut a_chars);
+            let b_num = take_digit_run(&mut b_chars);
 
-            match a_num.cmp(&b_num) {
+            match cmp_digit_runs(&a_num, &b_num) {
                 Ordering::Equal => continue,
                 other => return other,
             }
@@ -93,17 +93,26 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn parse_number(chars: &mut std::iter::Peekable<std::str::Chars>) -> u64 {
-    let mut num = 0u64;
+fn take_digit_run(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let mut run = String::new();
     while let Some(&c) = chars.peek() {
         if c.is_ascii_digit() {
-            num = num * 10 + c.to_digit(10).unwrap() as u64;
+            run.push(c);
             chars.next();
         } else {
             break;
         }
     }
-    num
+    run
+}
+
+/// Compare two digit runs numerically without parsing them into a
+/// fixed-width integer, so runs longer than `u64` (e.g. 20-digit IDs)
+/// still order correctly instead of overflowing.
+fn cmp_digit_runs(a: &str, b: &str) -> Ordering {
+    let a = a.trim_start_matches('0');
+    let b = b.trim_start_matches('0');
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 
 #[derive(Debug)]
@@ -428,6 +437,28 @@ mod tests {
             items,
             vec!["appendix", "chapter1", "chapter2", "chapter10", "chapter20"]
         );
+    }
+
+    #[test]
+    fn test_natural_sort_huge_number() {
+        // 2^64 and 2^64-1: larger must sort after smaller
+        assert_eq!(
+            natural_cmp("id18446744073709551616", "id18446744073709551615"),
+            Ordering::Greater
+        );
+        let mut items = vec!["id99999999999999999999", "id100000000000000000000", "id2"];
+        items.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            items,
+            vec!["id2", "id99999999999999999999", "id100000000000000000000"]
+        );
+        // Leading zeros do not affect the numeric comparison
+        assert_eq!(
+            natural_cmp("id00018446744073709551616", "id18446744073709551615"),
+            Ordering::Greater
+        );
+        assert_eq!(natural_cmp("id000", "id0"), Ordering::Equal);
+        assert_eq!(natural_cmp("id0002", "id10"), Ordering::Less);
     }
 
     #[test]
