@@ -1,5 +1,5 @@
 use crate::csv;
-use crate::errors::CsvlensResult;
+use crate::errors::{CsvlensError, CsvlensResult};
 
 use std::cmp::Ordering;
 use std::fs::File;
@@ -12,9 +12,11 @@ use std::time::Instant;
 use arrow::array::{Array, ArrayIter};
 use arrow::compute::concat;
 use arrow::compute::kernels;
+use arrow::datatypes::DataType;
 use arrow::datatypes::Fields;
 use arrow::datatypes::Schema;
 use arrow::datatypes::SchemaBuilder;
+use arrow::error::ArrowError;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SorterStatus {
@@ -358,6 +360,29 @@ fn run_auto_sort(
     column_index: usize,
 ) -> CsvlensResult<SortResult> {
     let schema = SorterInternalState::infer_schema(config.filename(), config.delimiter())?;
+    let text_schema = Schema::new(
+        schema
+            .fields()
+            .iter()
+            .map(|field| field.as_ref().clone().with_data_type(DataType::Utf8))
+            .collect::<Vec<_>>(),
+    );
+    match sort_with_schema(&m, &config, column_index, schema) {
+        // Only the first rows are used to infer the schema, so a later value might not fit the
+        // inferred type. Sort the column as text in that case.
+        Err(CsvlensError::Arrow(ArrowError::ParseError(_))) => {
+            sort_with_schema(&m, &config, column_index, text_schema)
+        }
+        result => result,
+    }
+}
+
+fn sort_with_schema(
+    m: &Mutex<SorterInternalState>,
+    config: &csv::CsvConfig,
+    column_index: usize,
+    schema: Schema,
+) -> CsvlensResult<SortResult> {
     let file = File::open(config.filename())?;
     let arrow_csv_reader = arrow::csv::ReaderBuilder::new(Arc::new(schema))
         .with_delimiter(config.delimiter())
@@ -402,6 +427,8 @@ fn run_auto_sort(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+    use tempfile::NamedTempFile;
 
     #[test]
     fn test_natural_sort() {
@@ -456,6 +483,30 @@ mod tests {
         let rows = s.get_sorted_indices(0, 5, SortOrder::Descending).unwrap();
         let expected = vec![998, 997, 996, 995, 994];
         assert_eq!(rows, expected);
+    }
+
+    #[test]
+    fn test_text_after_inferred_numbers() {
+        // More numbers than the rows used for inferring the column type, followed by a text value
+        let mut file = NamedTempFile::new().unwrap();
+        writeln!(file, "a").unwrap();
+        for i in 1..=2000 {
+            writeln!(file, "{i}").unwrap();
+        }
+        writeln!(file, "N/A").unwrap();
+
+        let config = Arc::new(csv::CsvConfig::new(
+            file.path().to_str().unwrap(),
+            None,
+            csv::CsvBaseConfig::new(b',', false),
+        ));
+        let s = Sorter::new(config, 0, "a".to_string(), SortType::Auto);
+        s.wait_internal();
+        assert_eq!(s.status(), SorterStatus::Finished);
+        let rows = s.get_sorted_indices(0, 5, SortOrder::Ascending).unwrap();
+        assert_eq!(rows, vec![0, 9, 99, 999, 1000]);
+        let rows = s.get_sorted_indices(0, 2, SortOrder::Descending).unwrap();
+        assert_eq!(rows, vec![2000, 998]);
     }
 
     #[test]
