@@ -505,6 +505,14 @@ impl App {
                 self.reset_filter(true);
                 self.reset_columns_filter();
             }
+            Control::ResetFilter => {
+                self.csv_table_state.reset_buffer();
+                self.reset_filter(true);
+            }
+            Control::ResetColumnsFilter => {
+                self.csv_table_state.reset_buffer();
+                self.reset_columns_filter();
+            }
             Control::ToggleSelectionType => {
                 self.rows_view.selection.toggle_selection_type();
             }
@@ -3383,5 +3391,39 @@ mod tests {
                 "wrap_mode = {wrap_mode:?}: average frame time {frame_time:?} exceeds {MAX_AVG_FRAME_TIME:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_reset_filter_preserves_columns_filter() {
+        let mut app = AppBuilder::new("tests/data/cities.csv")
+            .columns_regex(Some("City".to_string()))
+            .filter_regex(Some("CA".to_string()))
+            .build()
+            .unwrap();
+        till_app_ready(&app);
+
+        assert!(app.rows_view.columns_filter().is_some());
+        assert!(app.rows_view.is_filter());
+
+        app.step(&Control::ResetFilter).unwrap();
+        assert!(app.rows_view.columns_filter().is_some());
+        assert!(!app.rows_view.is_filter());
+    }
+
+    #[test]
+    fn test_reset_columns_filter_preserves_rows_filter() {
+        let mut app = AppBuilder::new("tests/data/cities.csv")
+            .columns_regex(Some("City".to_string()))
+            .filter_regex(Some("CA".to_string()))
+            .build()
+            .unwrap();
+        till_app_ready(&app);
+
+        assert!(app.rows_view.columns_filter().is_some());
+        assert!(app.rows_view.is_filter());
+
+        app.step(&Control::ResetColumnsFilter).unwrap();
+        assert!(app.rows_view.columns_filter().is_none());
+        assert!(app.rows_view.is_filter());
     }
 }
