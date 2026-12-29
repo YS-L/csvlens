@@ -803,12 +803,15 @@ impl<'a> CsvTable<'a> {
                 Some(row) => row.record_num.to_string(),
                 _ => "-".to_owned(),
             };
+            let col_num = state
+                .selection
+                .as_ref()
+                .and_then(|selection| selection.column.index())
+                .map(|i| i + 1)
+                .unwrap_or(state.cols_offset.num_skip + 1);
             content += format!(
                 " [Row {}/{}, Col {}/{}]",
-                row_num,
-                total_str,
-                state.cols_offset.num_skip + 1,
-                state.total_cols,
+                row_num, total_str, col_num, state.total_cols,
             )
             .as_str();
 
