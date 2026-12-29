@@ -36,6 +36,8 @@ pub enum Control {
     Quit,
     BufferContent(Input),
     BufferReset,
+    ResetFilter,
+    ResetColumnsFilter,
     Select,
     CopySelection,
     SelectMarks,
@@ -258,7 +260,11 @@ impl InputHandler {
             }
             KeyCode::Enter => {
                 let control = if input.value().is_empty() {
-                    Control::BufferReset
+                    match self.mode {
+                        InputMode::Filter => Control::ResetFilter,
+                        InputMode::FilterColumns => Control::ResetColumnsFilter,
+                        _ => Control::BufferReset,
+                    }
                 } else if self.mode == InputMode::Find {
                     Control::Find(input.value().to_string())
                 } else if self.mode == InputMode::Filter {
@@ -359,5 +365,28 @@ impl InputHandler {
 
     fn is_help_mode(&mut self) -> bool {
         self.mode == InputMode::Help
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_enter_control(mode: InputMode) -> Control {
+        let mut handler = InputHandler::new(None);
+        handler.init_buffer(mode);
+        handler.handler_buffering(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn empty_filter_input_resets_only_its_filter() {
+        assert!(matches!(
+            empty_enter_control(InputMode::Filter),
+            Control::ResetFilter
+        ));
+        assert!(matches!(
+            empty_enter_control(InputMode::FilterColumns),
+            Control::ResetColumnsFilter
+        ));
     }
 }
