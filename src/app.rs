@@ -774,7 +774,9 @@ impl App {
     }
 
     fn get_finder_starting_row_index(&self) -> usize {
-        self.rows_view.selected_offset().unwrap_or(0) as usize
+        self.rows_view
+            .selected_offset()
+            .unwrap_or_else(|| self.rows_view.rows_from()) as usize
     }
 
     fn create_finder(&mut self, target: Regex, is_filter: bool, sorter: Option<Arc<sort::Sorter>>) {
@@ -3383,5 +3385,19 @@ mod tests {
                 "wrap_mode = {wrap_mode:?}: average frame time {frame_time:?} exceeds {MAX_AVG_FRAME_TIME:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_find_starts_from_first_visible_row_in_column_mode() {
+        let mut app = AppBuilder::new("tests/data/cities.csv").build().unwrap();
+        till_app_ready(&app);
+
+        app.step(&Control::ScrollTo(100)).unwrap();
+        let rows_from = app.rows_view.rows_from();
+        assert!(rows_from > 0);
+
+        app.step(&Control::ToggleSelectionType).unwrap();
+        assert!(app.rows_view.selected_offset().is_none());
+        assert_eq!(app.get_finder_starting_row_index(), rows_from as usize);
     }
 }
