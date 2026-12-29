@@ -3384,4 +3384,25 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_status_shows_selected_column_in_column_and_cell_modes() {
+        let mut app = AppBuilder::new("tests/data/cities.csv").build().unwrap();
+        till_app_ready(&app);
+
+        let backend = TestBackend::new(80, 10);
+        let mut terminal = Terminal::new(backend).unwrap();
+
+        step_and_draw(&mut app, &mut terminal, Control::ToggleSelectionType);
+        step_and_draw(&mut app, &mut terminal, Control::ScrollRight);
+        step_and_draw(&mut app, &mut terminal, Control::ScrollRight);
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+        let lines = to_lines(&terminal.backend().buffer().clone());
+        assert!(lines.last().unwrap().contains("Col 3/10"), "{lines:?}");
+
+        step_and_draw(&mut app, &mut terminal, Control::ToggleSelectionType);
+        step_and_draw(&mut app, &mut terminal, Control::Nothing);
+        let lines = to_lines(&terminal.backend().buffer().clone());
+        assert!(lines.last().unwrap().contains("Col 3/10"), "{lines:?}");
+    }
 }
